@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>peridot images · studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300;9..144,400;9..144,500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="topbar"><div class="wrap">
+  <div class="brand">peridot images<small>studio</small></div>
+  <button class="btn ghost" id="refresh" style="display:none">refresh</button>
+</div></div>
+
+<!-- token gate -->
+<div class="wrap" id="gate">
+  <div class="gate">
+    <h1>studio access</h1>
+    <p>enter your studio code to manage availability and holds.</p>
+    <input id="tok" type="password" placeholder="studio code">
+    <button class="btn dark" id="enter">enter</button>
+  </div>
+</div>
+
+<!-- panel -->
+<div class="wrap" id="panel" style="display:none">
+  <div class="stats">
+    <div class="stat open"><b id="cOpen">0</b><span>open</span></div>
+    <div class="stat held"><b id="cHeld">0</b><span>held</span></div>
+    <div class="stat booked"><b id="cBooked">0</b><span>booked</span></div>
+    <div class="stat blocked"><b id="cBlocked">0</b><span>blocked</span></div>
+  </div>
+
+  <div class="card">
+    <h4>open availability</h4>
+    <div class="row">
+      <div class="field"><label>date</label><input type="date" id="nDate"></div>
+      <div class="field"><label>time</label><input type="time" id="nTime" value="14:00"></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div class="field"><label>session</label>
+        <select id="nLabel">
+          <option>maternity session</option><option>family session</option>
+          <option>milestone session</option><option>glam session</option>
+          <option>cultural portrait</option>
+        </select>
+      </div>
+      <div class="field" style="max-width:150px"><label>visibility</label>
+        <select id="nVis"><option value="public">public</option><option value="private">private link</option></select>
+      </div>
+      <button class="btn dark" id="addSlot">add slot</button>
+    </div>
+    <div class="demo-note" id="privHint" style="display:none"></div>
+  </div>
+
+  <div class="card">
+    <h4>your calendar</h4>
+    <div id="slots"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const TZ='America/Toronto';
+const API='/api/booking';
+let TOKEN=localStorage.getItem('peridot_admin')||'';
+let slots=[];
+
+const $=s=>document.querySelector(s);
+const fmtDay=iso=>new Date(iso).toLocaleDateString('en-CA',{weekday:'long',month:'long',day:'numeric',timeZone:TZ});
+const fmtTime=iso=>new Date(iso).toLocaleTimeString('en-CA',{hour:'numeric',minute:'2-digit',timeZone:TZ}).toLowerCase();
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('on'),2400);}
+function fmtLeft(ms){const m=Math.floor(ms/60000),h=Math.floor(m/60),mm=m%60;if(h>0)return h+'h '+mm+'m';if(m>0)return m+'m';return Math.max(0,Math.ceil(ms/1000))+'s';}
+
+// private link helper text
+$('#nVis').onchange=()=>{
+  const priv=$('#nVis').value==='private';
+  $('#privHint').style.display=priv?'block':'none';
+  if(priv){ const key='client-'+Math.random().toString(36).slice(2,7);
+    $('#privHint').dataset.key=key;
+    $('#privHint').innerHTML='private slots only show on this link. share it with one client:<br><span style="color:var(--peridot-deep)">'+location.origin+'/book.html?key='+key+'</span>';
+  }
+};
+
+async function load(){
+  try{
+    const r=await fetch(`${API}?op=slots&admin=${encodeURIComponent(TOKEN)}`);
+    if(r.status===401){ localStorage.removeItem('peridot_admin'); location.reload(); return; }
+    slots=await r.json(); render();
+  }catch(e){ toast('could not load'); }
+}
+
+function render(){
+  const c={open:0,held:0,booked:0,blocked:0}; slots.forEach(s=>c[s.status]++);
+  $('#cOpen').textContent=c.open; $('#cHeld').textContent=c.held;
+  $('#cBooked').textContent=c.booked; $('#cBlocked').textContent=c.blocked;
+
+  const box=$('#slots'); box.innerHTML='';
+  const rank={held:0,open:1,booked:2,blocked:3};
+  const ordered=[...slots].sort((a,b)=>rank[a.status]-rank[b.status]||new Date(a.starts_at)-new Date(b.starts_at));
+  if(!ordered.length){ box.innerHTML='<div class="demo-note">no slots yet. add availability above.</div>'; return; }
+  ordered.forEach(s=>{
+    const el=document.createElement('div'); el.className='mslot';
+    const vis=s.visibility==='public'?'<span class="pill pub">public</span>':'<span class="pill priv">private</span>';
+    let status='',acts='';
+    if(s.status==='open'){ status='open';
+      acts=`<button class="btn ghost" data-a="block" data-id="${s.id}">block</button>
+            <button class="btn ghost" data-a="remove" data-id="${s.id}">delete</button>`;
+    }else if(s.status==='held'){
+      const left=new Date(s.held_until)-Date.now();
+      status=`held for ${s.client_name} \u00b7 <span class="mini-count" data-c="${s.id}" data-u="${s.held_until}">${fmtLeft(left)}</span> left`;
+      acts=`<button class="btn green" data-a="approve" data-id="${s.id}">approve</button>
+            <button class="btn warn" data-a="extend" data-id="${s.id}">+8h</button>
+            <button class="btn ghost" data-a="release" data-id="${s.id}">release</button>`;
+    }else if(s.status==='booked'){ status=`booked \u00b7 ${s.client_name}`;
+      acts=`<button class="btn ghost" data-a="cancel" data-id="${s.id}">cancel</button>`;
+    }else{ status='blocked';
+      acts=`<button class="btn ghost" data-a="unblock" data-id="${s.id}">reopen</button>`;
+    }
+    el.innerHTML=`<div class="info"><div class="t">${fmtDay(s.starts_at)} \u00b7 ${fmtTime(s.starts_at)} ${vis}</div>
+      <div class="s">${s.label} \u00b7 ${status}</div></div><div class="acts">${acts}</div>`;
+    box.appendChild(el);
+  });
+  box.querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>act(b.dataset.a,b.dataset.id));
+}
+
+async function act(action,id){
+  if(action==='remove'&&!confirm('delete this slot?'))return;
+  if(action==='cancel'&&!confirm('cancel this booking? the time reopens.'))return;
+  try{
+    const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({op:'admin',token:TOKEN,action,id})});
+    const d=await r.json();
+    if(!r.ok){ toast(d.error||'failed'); return; }
+    toast(action==='approve'?'booked, confirmations sent':'done'); load();
+  }catch(e){ toast('network error'); }
+}
+
+$('#addSlot').onclick=async()=>{
+  const date=$('#nDate').value, time=$('#nTime').value;
+  if(!date||!time){ toast('pick a date and time'); return; }
+  const starts_at=new Date(date+'T'+time).toISOString();
+  const visibility=$('#nVis').value;
+  const share_key=visibility==='private'?($('#privHint').dataset.key||null):null;
+  try{
+    const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({op:'admin',token:TOKEN,action:'add',label:$('#nLabel').value,starts_at,visibility,share_key})});
+    const d=await r.json();
+    if(!r.ok){ toast(d.error||'failed'); return; }
+    toast('slot added'); load();
+  }catch(e){ toast('network error'); }
+};
+
+// live countdowns on held slots
+setInterval(()=>{
+  document.querySelectorAll('[data-c]').forEach(span=>{
+    const left=new Date(Number(span.dataset.u)||span.dataset.u)-Date.now();
+    span.textContent=fmtLeft(Math.max(0,left));
+  });
+},1000);
+
+// gate
+function openPanel(){
+  $('#gate').style.display='none'; $('#panel').style.display='block'; $('#refresh').style.display='inline-block';
+  const d=new Date(); d.setDate(d.getDate()+7); $('#nDate').value=d.toISOString().slice(0,10);
+  load(); setInterval(load,30000); // refresh every 30s so new holds appear
+}
+$('#enter').onclick=()=>{
+  const v=$('#tok').value.trim(); if(!v){ toast('enter your code'); return; }
+  TOKEN=v; localStorage.setItem('peridot_admin',v); openPanel();
+};
+$('#tok').addEventListener('keydown',e=>{ if(e.key==='Enter')$('#enter').click(); });
+$('#refresh').onclick=load;
+if(TOKEN) openPanel();
+</script>
+</body>
+</html>

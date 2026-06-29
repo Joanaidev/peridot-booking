@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>peridot images · book a session</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300;9..144,400;9..144,500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="topbar"><div class="wrap">
+  <div class="brand">peridot images<small>book a session</small></div>
+</div></div>
+
+<div class="wrap">
+  <div class="hero">
+    <h1>book your session</h1>
+    <p>choose a time that feels right. your spot is held for you while you secure it.</p>
+    <div class="greet" id="greet"></div>
+  </div>
+  <div id="slots"><div class="empty">loading times...</div></div>
+  <div id="heldArea"></div>
+</div>
+
+<div class="sheet-bg" id="sheetBg"></div>
+<div class="sheet" id="sheet">
+  <h3>hold this time</h3>
+  <div class="pickwhen" id="sheetWhen"></div>
+  <div class="field"><label>your name</label><input id="fName" placeholder="first and last"></div>
+  <div class="field"><label>email</label><input id="fEmail" type="email" placeholder="you@email.com"></div>
+  <div class="field"><label>phone</label><input id="fPhone" placeholder="optional"></div>
+  <button class="pick" id="confirmHold">hold my time for 8 hours</button>
+  <button class="cancel" id="closeSheet">never mind</button>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const TZ='America/Toronto';
+const API='/api/booking';
+const params=new URLSearchParams(location.search);
+const KEY=params.get('key');               // private link if present
+let picking=null;
+
+const $=s=>document.querySelector(s);
+const fmtDay=iso=>new Date(iso).toLocaleDateString('en-CA',{weekday:'long',month:'long',day:'numeric',timeZone:TZ});
+const fmtTime=iso=>new Date(iso).toLocaleTimeString('en-CA',{hour:'numeric',minute:'2-digit',timeZone:TZ}).toLowerCase();
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('on'),2400);}
+function fmtLeft(ms){const m=Math.floor(ms/60000),h=Math.floor(m/60),mm=m%60;if(h>0)return h+'h '+mm+'m';if(m>0)return m+'m left';return Math.max(0,Math.ceil(ms/1000))+'s';}
+
+async function loadSlots(){
+  // if this browser is holding a slot, show that instead of the list
+  const mine=getHold();
+  if(mine && mine.held_until-Date.now()>0){ renderHeld(mine); return; }
+  if(mine) clearHold();
+
+  $('#greet').textContent = KEY ? 'these are the times saved for you \u{1F90D}' : '';
+  let rows=[];
+  try{
+    const url = KEY ? `${API}?op=slots&key=${encodeURIComponent(KEY)}` : `${API}?op=slots&view=public`;
+    rows=await (await fetch(url)).json();
+  }catch(e){ $('#slots').innerHTML='<div class="empty">could not load times. please try again.</div>'; return; }
+
+  const area=$('#slots'); area.innerHTML=''; $('#heldArea').innerHTML='';
+  if(!rows.length){ area.innerHTML='<div class="empty">no open times here right now. check back soon.</div>'; return; }
+  const byDay={};
+  rows.forEach(s=>{ (byDay[fmtDay(s.starts_at)] ||= []).push(s); });
+  Object.entries(byDay).forEach(([day,list])=>{
+    const g=document.createElement('div'); g.className='daygroup';
+    g.innerHTML=`<div class="daylabel">${day}</div>`;
+    list.forEach(s=>{
+      const el=document.createElement('div'); el.className='slot';
+      el.innerHTML=`<div><div class="t">${fmtTime(s.starts_at)}</div><div class="sub">${s.label}</div></div>
+                    <button class="pick">hold this time</button>`;
+      el.querySelector('.pick').onclick=()=>openSheet(s);
+      g.appendChild(el);
+    });
+    area.appendChild(g);
+  });
+}
+
+function renderHeld(h){
+  $('#slots').innerHTML=''; $('#greet').textContent='';
+  const render=()=>{
+    const left=h.held_until-Date.now();
+    if(left<=0){ clearHold(); loadSlots(); return; }
+    const pct=Math.max(0,Math.min(100,(left/(8*3600*1000))*100));
+    $('#heldArea').innerHTML=`
+      <div class="held-card">
+        <div class="eyebrow">your time is held</div>
+        <h2>${h.label}</h2>
+        <div class="when">${fmtDay(h.starts_at)} \u00b7 ${fmtTime(h.starts_at)}</div>
+        <div class="count">${fmtLeft(left)}</div>
+        <div class="bar"><i style="width:${pct}%"></i></div>
+        <div class="held-copy">this slot is yours for the next little while. it will be confirmed once your retainer is received. if it is not secured in time, the time quietly reopens. no charge happens here. \u{1F90D}</div>
+        <div class="linkback"><button id="startOver">choose a different time</button></div>
+      </div>`;
+    $('#startOver').onclick=()=>{ clearHold(); loadSlots(); };
+  };
+  render();
+  clearInterval(window._ht); window._ht=setInterval(render,1000);
+}
+
+// remember the hold in this browser so a refresh keeps the countdown
+function setHold(o){ try{ localStorage.setItem('peridot_hold',JSON.stringify(o)); }catch(e){} }
+function getHold(){ try{ return JSON.parse(localStorage.getItem('peridot_hold')); }catch(e){ return null; } }
+function clearHold(){ try{ localStorage.removeItem('peridot_hold'); }catch(e){} clearInterval(window._ht); }
+
+function openSheet(s){
+  picking=s;
+  $('#sheetWhen').textContent=fmtDay(s.starts_at)+' \u00b7 '+fmtTime(s.starts_at)+' \u00b7 '+s.label;
+  $('#fName').value=''; $('#fEmail').value=''; $('#fPhone').value='';
+  $('#sheetBg').classList.add('on'); $('#sheet').classList.add('on');
+}
+function closeSheet(){ $('#sheetBg').classList.remove('on'); $('#sheet').classList.remove('on'); }
+$('#closeSheet').onclick=closeSheet; $('#sheetBg').onclick=closeSheet;
+
+$('#confirmHold').onclick=async()=>{
+  const name=$('#fName').value.trim(), email=$('#fEmail').value.trim();
+  if(!name||!email){ toast('name and email, please'); return; }
+  $('#confirmHold').disabled=true; $('#confirmHold').textContent='holding...';
+  try{
+    const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({op:'hold',id:picking.id,name,email,phone:$('#fPhone').value.trim()})});
+    const d=await r.json();
+    if(r.status===409){ toast('sorry, that time was just taken'); closeSheet(); loadSlots(); }
+    else if(r.ok){
+      setHold({held_until:new Date(d.held_until).getTime(),label:picking.label,starts_at:picking.starts_at});
+      closeSheet(); renderHeld(getHold());
+    } else { toast(d.error||'something went wrong'); }
+  }catch(e){ toast('network error, try again'); }
+  $('#confirmHold').disabled=false; $('#confirmHold').textContent='hold my time for 8 hours';
+};
+
+loadSlots();
+</script>
+</body>
+</html>
